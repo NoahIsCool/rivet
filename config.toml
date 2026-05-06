@@ -1,0 +1,26 @@
+[server]
+port        = 8080
+host        = "0.0.0.0"
+audit_log   = "/var/log/rivet/audit.bin"
+signing_key = "/etc/rivet/ed25519.key"   # optional
+
+[metrics]
+enabled = true
+port    = 9090   # Prometheus scrape endpoint
+
+[[backends]]
+name   = "fast"
+url    = "http://localhost:8000/v1"
+model  = "claude-3-haiku-20240307"
+weight = 3
+tags   = ["cheap", "fast"]
+
+[[mcp_servers]]
+name = "documents"
+url  = "http://mcp-docs:3000"
+
+[[gates]]
+name    = "pii"
+type    = "regex_patterns"
+builtin = "pii_defaults"
+action  = "redact"

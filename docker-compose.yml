@@ -1,0 +1,32 @@
+version: '3.8'
+
+services:
+  rivet:
+    build: .
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./config.example.toml:/etc/rivet/config.toml
+      - rivet-logs:/var/log/rivet
+    command: ["rivet", "serve", "--config", "/etc/rivet/config.toml"]
+    environment:
+      - RUST_LOG=info
+
+  # Mock vllm backend
+  vllm-1:
+    image: nginx:alpine
+    ports:
+      - "8001:80"
+
+  vllm-2:
+    image: nginx:alpine
+    ports:
+      - "8002:80"
+
+  mcp-docs:
+    image: nginx:alpine
+    ports:
+      - "3000:80"
+
+volumes:
+  rivet-logs:
