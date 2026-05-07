@@ -1,13 +1,15 @@
 use axum::{
     body::Body,
-    extract::{Request, State, Json},
+    extract::{Request, State, Json, Query},
     http::StatusCode,
-    response::{IntoResponse, Response},
+    response::{IntoResponse, Response, sse::{Event, Sse}},
     routing::{get, post},
     Router,
 };
 use reqwest::Client;
 use std::sync::Arc;
+use tokio::sync::{mpsc, RwLock};
+use std::collections::HashMap;
 use http_body_util::BodyExt;
 use std::time::Duration;
 use uuid::Uuid;
@@ -21,12 +23,17 @@ use crate::audit::entry::EntryType;
 use crate::mcp::ToolRegistry;
 use crate::gates::{GatePipeline, GateContext, GateDecision};
 
+pub struct McpSession {
+    pub sender: mpsc::Sender<Result<Event, std::convert::Infallible>>,
+}
+
 pub struct AppState {
     pub config: Config,
     pub router: Arc<RouterState>,
     pub audit_writer: Arc<AuditWriter>,
     pub tool_registry: Arc<ToolRegistry>,
     pub gate_pipeline: Arc<GatePipeline>,
+    pub mcp_sessions: RwLock<HashMap<String, McpSession>>,
 }
 
 pub fn create_router(config: Config) -> Router {
@@ -74,6 +81,7 @@ pub fn create_router(config: Config) -> Router {
         audit_writer,
         tool_registry,
         gate_pipeline,
+        mcp_sessions: RwLock::new(HashMap::new()),
     });
 
     Router::new()
@@ -81,8 +89,8 @@ pub fn create_router(config: Config) -> Router {
         .route("/v1/chat/completions", post(proxy_handler))
         .route("/v1/embeddings", post(proxy_handler))
         .route("/v1/models", get(models_handler))
-        .route("/tools", get(get_tools))
-        .route("/tools/call", post(call_tool))
+        .route("/mcp/sse", get(mcp_sse_handler))
+        .route("/mcp/messages", post(mcp_messages_handler))
         .route("/metrics", get(crate::metrics::metrics_handler))
         .with_state(state)
 }
@@ -96,11 +104,6 @@ async fn health_check(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     };
     
     (status, "OK")
-}
-
-async fn get_tools(State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    let tools = state.tool_registry.get_all_tools().await;
-    Json(tools)
 }
 
 async fn models_handler(State(state): State<Arc<AppState>>) -> impl IntoResponse {
@@ -122,49 +125,142 @@ async fn models_handler(State(state): State<Arc<AppState>>) -> impl IntoResponse
     }))
 }
 
-#[derive(serde::Deserialize, serde::Serialize)]
-struct ToolCallRequest {
-    name: String,
-    arguments: Value,
+async fn mcp_sse_handler(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    let session_id = Uuid::new_v4().to_string();
+    let (tx, rx) = mpsc::channel(100);
+
+    state.mcp_sessions.write().await.insert(session_id.clone(), McpSession { sender: tx.clone() });
+
+    let endpoint_url = format!("/mcp/messages?session_id={}", session_id);
+    let event = Event::default()
+        .event("endpoint")
+        .data(endpoint_url);
+    
+    let _ = tx.send(Ok(event)).await;
+
+    let stream = tokio_stream::wrappers::ReceiverStream::new(rx);
+    Sse::new(stream).keep_alive(axum::response::sse::KeepAlive::new())
 }
 
-async fn call_tool(
-    State(state): State<Arc<AppState>>,
-    Json(payload): Json<ToolCallRequest>,
-) -> impl IntoResponse {
-    let session_id = Uuid::new_v4();
-    
-    let call_entry = state.audit_writer.get_hasher().create_entry(
-        session_id,
-        EntryType::ToolCall,
-        serde_json::to_string(&payload).unwrap().as_bytes(),
-        state.audit_writer.get_last_hash(),
-    );
-    let _ = state.audit_writer.append(call_entry);
+#[derive(serde::Deserialize)]
+struct McpMessageQuery {
+    session_id: String,
+}
 
-    match crate::mcp::proxy::execute_tool(&state.tool_registry, &state.router.http_client, &payload.name, payload.arguments).await {
-        Ok(result) => {
-            let res_entry = state.audit_writer.get_hasher().create_entry(
-                session_id,
-                EntryType::ToolResult,
-                serde_json::to_string(&result).unwrap().as_bytes(),
-                state.audit_writer.get_last_hash(),
-            );
-            let _ = state.audit_writer.append(res_entry);
-            (StatusCode::OK, Json(result)).into_response()
+async fn mcp_messages_handler(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<McpMessageQuery>,
+    Json(payload): Json<Value>,
+) -> impl IntoResponse {
+    let session_id = query.session_id;
+    let sender = {
+        let sessions = state.mcp_sessions.read().await;
+        if let Some(sess) = sessions.get(&session_id) {
+            sess.sender.clone()
+        } else {
+            return (StatusCode::BAD_REQUEST, "Invalid session_id").into_response();
         }
-        Err(e) => {
-            let err_json = serde_json::json!({ "error": e });
-            let err_entry = state.audit_writer.get_hasher().create_entry(
-                session_id,
-                EntryType::BackendError,
-                serde_json::to_string(&err_json).unwrap().as_bytes(),
-                state.audit_writer.get_last_hash(),
-            );
-            let _ = state.audit_writer.append(err_entry);
-            (StatusCode::INTERNAL_SERVER_ERROR, Json(err_json)).into_response()
+    };
+
+    if let Some(method) = payload.get("method").and_then(|m| m.as_str()) {
+        let id = payload.get("id").cloned().unwrap_or(Value::Null);
+
+        match method {
+            "initialize" => {
+                let response = serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {
+                            "tools": {}
+                        },
+                        "serverInfo": {
+                            "name": "rivet-gateway",
+                            "version": "0.1.0"
+                        }
+                    }
+                });
+                let event = Event::default().event("message").data(response.to_string());
+                let _ = sender.send(Ok(event)).await;
+            }
+            "notifications/initialized" => {}
+            "tools/list" => {
+                let tools = state.tool_registry.get_all_tools().await;
+                let response = serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {
+                        "tools": tools
+                    }
+                });
+                let event = Event::default().event("message").data(response.to_string());
+                let _ = sender.send(Ok(event)).await;
+            }
+            "tools/call" => {
+                if let Some(params) = payload.get("params") {
+                    if let Some(name) = params.get("name").and_then(|n| n.as_str()) {
+                        let arguments = params.get("arguments").cloned().unwrap_or_else(|| serde_json::json!({}));
+                        
+                        let audit_id = Uuid::new_v4();
+                        let call_entry = state.audit_writer.get_hasher().create_entry(
+                            audit_id,
+                            EntryType::ToolCall,
+                            serde_json::to_string(&payload).unwrap().as_bytes(),
+                            state.audit_writer.get_last_hash(),
+                        );
+                        let _ = state.audit_writer.append(call_entry);
+
+                        match crate::mcp::proxy::execute_tool(&state.tool_registry, &state.router.http_client, name, arguments).await {
+                            Ok(result) => {
+                                let res_entry = state.audit_writer.get_hasher().create_entry(
+                                    audit_id,
+                                    EntryType::ToolResult,
+                                    serde_json::to_string(&result).unwrap().as_bytes(),
+                                    state.audit_writer.get_last_hash(),
+                                );
+                                let _ = state.audit_writer.append(res_entry);
+
+                                let response = serde_json::json!({
+                                    "jsonrpc": "2.0",
+                                    "id": id,
+                                    "result": result
+                                });
+                                let event = Event::default().event("message").data(response.to_string());
+                                let _ = sender.send(Ok(event)).await;
+                            }
+                            Err(e) => {
+                                let response = serde_json::json!({
+                                    "jsonrpc": "2.0",
+                                    "id": id,
+                                    "error": {
+                                        "code": -32603,
+                                        "message": e
+                                    }
+                                });
+                                let event = Event::default().event("message").data(response.to_string());
+                                let _ = sender.send(Ok(event)).await;
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {
+                let response = serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "error": {
+                        "code": -32601,
+                        "message": "Method not found"
+                    }
+                });
+                let event = Event::default().event("message").data(response.to_string());
+                let _ = sender.send(Ok(event)).await;
+            }
         }
     }
+
+    (StatusCode::ACCEPTED, "Accepted").into_response()
 }
 
 async fn proxy_handler(
