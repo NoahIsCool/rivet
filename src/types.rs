@@ -38,3 +38,11 @@ pub struct Choice {
     pub delta: Option<Message>,
     pub finish_reason: Option<String>,
 }
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct EmbeddingRequest {
+    pub model: String,
+    pub input: Value,
+    #[serde(flatten)]
+    pub extra: std::collections::HashMap<String, Value>,
+}

@@ -1,0 +1,30 @@
+[server]
+port        = 8080
+host        = "0.0.0.0"
+audit_log   = "/var/log/rivet/audit.bin"
+
+[metrics]
+enabled = true
+port    = 9090
+
+[[backends]]
+name   = "lmstudio-gemma-chat"
+url    = "http://host.docker.internal:1234/v1"
+model  = "google/gemma-4-26b-a4b"
+weight = 1
+
+[[backends]]
+name   = "lmstudio-gemma-embed"
+url    = "http://host.docker.internal:1234/v1"
+model  = "text-embedding-embeddinggemma-300m-qat"
+weight = 1
+
+[[mcp_servers]]
+name = "weather_service"
+url  = "http://mcp-weather:80"
+
+[[gates]]
+name    = "pii"
+type    = "regex_patterns"
+builtin = "pii_defaults"
+action  = "redact"

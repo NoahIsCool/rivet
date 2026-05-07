@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use crate::config::Config;
 use crate::router::RouterState;
-use crate::types::ChatRequest;
+use crate::types::{ChatRequest, EmbeddingRequest};
 use crate::audit::writer::AuditWriter;
 use crate::audit::entry::EntryType;
 use crate::mcp::ToolRegistry;
@@ -80,7 +80,7 @@ pub fn create_router(config: Config) -> Router {
         .route("/health", get(health_check))
         .route("/v1/chat/completions", post(proxy_handler))
         .route("/v1/embeddings", post(proxy_handler))
-        .route("/v1/models", get(proxy_handler))
+        .route("/v1/models", get(models_handler))
         .route("/tools", get(get_tools))
         .route("/tools/call", post(call_tool))
         .route("/metrics", get(crate::metrics::metrics_handler))
@@ -101,6 +101,25 @@ async fn health_check(State(state): State<Arc<AppState>>) -> impl IntoResponse {
 async fn get_tools(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let tools = state.tool_registry.get_all_tools().await;
     Json(tools)
+}
+
+async fn models_handler(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    let data: Vec<Value> = state.config.backends
+        .iter()
+        .filter_map(|backend| backend.model.as_ref().map(|model| {
+            serde_json::json!({
+                "id": model,
+                "object": "model",
+                "created": 0,
+                "owned_by": backend.name,
+            })
+        }))
+        .collect();
+
+    Json(serde_json::json!({
+        "object": "list",
+        "data": data,
+    }))
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -179,6 +198,10 @@ async fn proxy_handler(
             requested_model = Some(chat_req.model.clone());
             is_streaming = chat_req.stream;
             parsed_request = Some(chat_req);
+        }
+    } else if path.ends_with("/embeddings") {
+        if let Ok(embed_req) = serde_json::from_slice::<EmbeddingRequest>(&body_bytes) {
+            requested_model = Some(embed_req.model.clone());
         }
     }
     
@@ -286,7 +309,10 @@ async fn construct_response(
         .status(reqwest_response.status());
 
     for (name, value) in reqwest_response.headers() {
-        response_builder = response_builder.header(name, value);
+        // Do not copy Transfer-Encoding or Content-Length, since we may modify the body
+        if name != reqwest::header::TRANSFER_ENCODING && name != reqwest::header::CONTENT_LENGTH {
+            response_builder = response_builder.header(name, value);
+        }
     }
 
     if is_streaming {
