@@ -1,17 +1,18 @@
 use crate::config::BackendConfig;
-use reqwest::Client;
-use std::sync::atomic::{AtomicUsize, Ordering, AtomicBool};
-use std::sync::Arc;
-use std::time::{Duration, Instant};
-use tokio::sync::RwLock;
 use crate::router::circuit_breaker::CircuitBreaker;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
 
+#[allow(dead_code)]
 pub struct Backend {
     pub config: BackendConfig,
+    
+    // We use AtomicBool and AtomicUsize for health flags and request counts.
+    // This allows lock-free increments and reads during the incredibly hot path 
+    // of load balancer selection.
     pub is_healthy: AtomicBool,
-    pub circuit_breaker: CircuitBreaker,
     pub active_requests: AtomicUsize,
-    // Add latency tracking (e.g. rolling p95) later
+    pub circuit_breaker: CircuitBreaker,
 }
 
 impl Backend {

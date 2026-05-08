@@ -2,6 +2,7 @@
 port        = 8080
 host        = "0.0.0.0"
 audit_log   = "/var/log/rivet/audit.bin"
+# api_keys    = ["sk-dev-123", "sk-prod-456"]
 
 [metrics]
 enabled = true
@@ -20,11 +21,5 @@ model  = "text-embedding-embeddinggemma-300m-qat"
 weight = 1
 
 [[mcp_servers]]
-name = "weather_service"
-url  = "http://mcp-weather:80"
-
-[[gates]]
-name    = "pii"
-type    = "regex_patterns"
-builtin = "pii_defaults"
-action  = "redact"
+name = "docling_service"
+url  = "http://mcp-docling:8000/sse"

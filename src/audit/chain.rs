@@ -1,8 +1,8 @@
 use crate::audit::entry::{AuditEntry, EntryType};
-use sha2::{Digest, Sha256};
-use ed25519_dalek::{Signer, SigningKey};
-use uuid::Uuid;
 use chrono::Utc;
+use ed25519_dalek::{Signer, SigningKey};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
 
 pub struct ChainHasher {
     signing_key: Option<SigningKey>,

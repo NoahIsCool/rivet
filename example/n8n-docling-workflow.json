@@ -1,0 +1,170 @@
+{
+  "name": "Docling PDF Q&A through Rivet",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "1f0b17ef-c0b8-4ea2-bc3d-baf8a80e05cf",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        180,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "pdf-url",
+              "name": "pdf_url",
+              "value": "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf",
+              "type": "string"
+            },
+            {
+              "id": "question",
+              "name": "question",
+              "value": "What is this document about? Answer using only the parsed document text.",
+              "type": "string"
+            },
+            {
+              "id": "model",
+              "name": "model",
+              "value": "google/gemma-4-26b-a4b",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "5f17ea55-6074-418e-b878-325deea8cfe8",
+      "name": "Set PDF and Question",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        420,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://rivet:8080/tools/call",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"name\": \"docling_service/convert_document\",\n  \"arguments\": {\n    \"url\": \"{{ $json.pdf_url }}\"\n  }\n}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "7b63739c-9862-42e7-98ea-2660dacccf58",
+      "name": "Parse PDF via Rivet Docling Tool",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        700,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://rivet:8080/v1/chat/completions",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"{{ $('Set PDF and Question').item.json.model }}\",\n  \"stream\": false,\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"You answer questions using parsed document text. If the answer is not in the text, say you do not know.\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"Question: {{ $('Set PDF and Question').item.json.question }}\\n\\nParsed document text from Docling:\\n{{ $json.content[0].text }}\"\n    }\n  ]\n}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "64801a27-4b7c-41d7-9a52-f14d757dd661",
+      "name": "Answer Question via Rivet LLM Gateway",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1000,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "answer",
+              "name": "answer",
+              "value": "={{ $json.choices[0].message.content }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "9e18c3af-1b29-4b53-a6cf-89beff22cff4",
+      "name": "Extract Answer",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1280,
+        260
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Set PDF and Question",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set PDF and Question": {
+      "main": [
+        [
+          {
+            "node": "Parse PDF via Rivet Docling Tool",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse PDF via Rivet Docling Tool": {
+      "main": [
+        [
+          {
+            "node": "Answer Question via Rivet LLM Gateway",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer Question via Rivet LLM Gateway": {
+      "main": [
+        [
+          {
+            "node": "Extract Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "fb279ba0-cd97-46a9-b698-8aeb0c151a63",
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

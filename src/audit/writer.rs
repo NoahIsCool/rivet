@@ -1,10 +1,10 @@
-use crate::audit::entry::AuditEntry;
 use crate::audit::chain::ChainHasher;
+use crate::audit::entry::AuditEntry;
+use ed25519_dalek::SigningKey;
 use std::fs::{File, OpenOptions};
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::sync::Mutex;
-use ed25519_dalek::SigningKey;
 
 pub struct AuditWriter {
     file: Mutex<File>,
@@ -19,12 +19,25 @@ impl AuditWriter {
             std::fs::create_dir_all(parent)?;
         }
 
-        let file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)?;
+        let mut last_hash = [0u8; 32];
 
-        let last_hash = [0u8; 32];
+        // Attempt to read the last line of the file to recover the last_hash
+        if let Ok(file) = File::open(path) {
+            let reader = BufReader::new(file);
+            let mut last_line = String::new();
+            for l in reader.lines().flatten() {
+                if !l.trim().is_empty() {
+                    last_line = l;
+                }
+            }
+            if !last_line.is_empty() {
+                if let Ok(entry) = serde_json::from_str::<AuditEntry>(&last_line) {
+                    last_hash = ChainHasher::hash_entry(&entry);
+                }
+            }
+        }
+
+        let file = OpenOptions::new().create(true).append(true).open(path)?;
 
         Ok(Self {
             file: Mutex::new(file),
@@ -41,7 +54,7 @@ impl AuditWriter {
         linked_entry.prev_hash = *last_hash;
 
         let entry_hash = ChainHasher::hash_entry(&linked_entry);
-        
+
         let json = serde_json::to_string(&linked_entry).unwrap();
         writeln!(file, "{}", json)?;
         file.flush()?;
@@ -53,7 +66,7 @@ impl AuditWriter {
     pub fn get_hasher(&self) -> &ChainHasher {
         &self.hasher
     }
-    
+
     pub fn get_last_hash(&self) -> [u8; 32] {
         *self.last_hash.lock().unwrap()
     }

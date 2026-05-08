@@ -1,4 +1,5 @@
-pub mod registry;
+pub mod client;
 pub mod proxy;
+pub mod registry;
 
-pub use registry::ToolRegistry;
+pub use registry::McpRegistry;

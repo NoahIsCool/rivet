@@ -1,11 +1,13 @@
-FROM rust:1.75 AS builder
+FROM rustlang/rust:nightly-slim AS builder
 
 WORKDIR /usr/src/rivet
 COPY . .
 
-RUN cargo build --release
+# Remove the locally generated Cargo.lock which was created by a nightly compiler
+# and contains dependencies that require rust 1.86+
+RUN rm -f Cargo.lock && cargo build --release
 
-FROM debian:bookworm-slim
+FROM rustlang/rust:nightly-slim
 
 RUN apt-get update && apt-get install -y ca-certificates && rm -rf /var/lib/apt/lists/*
 

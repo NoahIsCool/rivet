@@ -1,0 +1,43 @@
+services:
+  mcp-docling:
+    build: ./mcp-docling
+    container_name: rivet_mcp_docling
+    ports:
+      - "8000:8000"
+
+  rivet:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    container_name: rivet_proxy
+    ports:
+      - "8083:8080"
+    volumes:
+      - ./config.toml:/etc/rivet/config.toml
+      - rivet-data:/var/log/rivet
+    command: ["rivet", "serve", "--config", "/etc/rivet/config.toml"]
+    depends_on:
+      - mcp-docling
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  n8n:
+    image: docker.n8n.io/n8nio/n8n
+    container_name: rivet_n8n
+    ports:
+      - "5678:5678"
+    environment:
+      - N8N_HOST=localhost
+      - N8N_PORT=5678
+      - N8N_PROTOCOL=http
+      - NODE_ENV=production
+      - WEBHOOK_URL=http://localhost:5678/
+      - GENERIC_TIMEZONE=UTC
+    volumes:
+      - n8n_data:/home/node/.n8n
+    depends_on:
+      - rivet
+
+volumes:
+  rivet-data:
+  n8n_data:

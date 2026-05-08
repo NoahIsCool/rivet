@@ -10,14 +10,14 @@ port    = 9090   # Prometheus scrape endpoint
 
 [[backends]]
 name   = "fast"
-url    = "http://vllm-1:8000/v1"
+url    = "http://vllm-1:80/v1"
 model  = "claude-3-haiku-20240307"
 weight = 3
 tags   = ["cheap", "fast"]
 
 [[backends]]
 name   = "smart"
-url    = "http://vllm-2:8000/v1"
+url    = "http://vllm-2:80/v1"
 model  = "claude-3-opus-20240229"
 weight = 1
 tags   = ["quality"]
@@ -30,15 +30,15 @@ api_key_env = "ANTHROPIC_API_KEY"
 
 [[mcp_servers]]
 name = "documents"
-url  = "http://mcp-docs:3000"
+url  = "http://mcp-docs:80"
 
 [[mcp_servers]]
 name = "code"
-url  = "http://mcp-code:3001"
+url  = "http://mcp-code:80"
 
 [[mcp_servers]]
 name = "web"
-url  = "http://mcp-web:3002"
+url  = "http://mcp-web:80"
 
 [[gates]]
 name    = "pii"

@@ -2,11 +2,11 @@ pub mod backend;
 pub mod circuit_breaker;
 pub mod load_balancer;
 
-use std::sync::Arc;
 use crate::config::Config;
-use load_balancer::LoadBalancer;
 use backend::Backend;
+use load_balancer::LoadBalancer;
 use reqwest::Client;
+use std::sync::Arc;
 use std::time::Duration;
 
 pub struct RouterState {
@@ -16,7 +16,8 @@ pub struct RouterState {
 
 impl RouterState {
     pub fn new(config: &Config, http_client: Client) -> Self {
-        let backends: Vec<Arc<Backend>> = config.backends
+        let backends: Vec<Arc<Backend>> = config
+            .backends
             .iter()
             .map(|b| Arc::new(Backend::new(b.clone())))
             .collect();
@@ -26,29 +27,48 @@ impl RouterState {
             http_client,
         }
     }
-    
+
     pub fn start_health_checks(router_state: Arc<RouterState>) {
         tokio::spawn(async move {
             loop {
                 for backend in router_state.load_balancer.get_backends() {
-                    let mut url = backend.config.url.clone();
-                    if url.ends_with("/v1") {
-                        url = url.trim_end_matches("/v1").to_string();
+                    let mut endpoint = backend.config.endpoint.clone();
+                    if endpoint.ends_with("/v1") {
+                        endpoint = endpoint.trim_end_matches("/v1").to_string();
                     }
-                    let health_url = format!("{}/models", url); // simple healthcheck via /models
-                    
+                    let health_url = format!("{}/v1/models", endpoint);
+
                     let mut req = router_state.http_client.get(&health_url);
-                    if let Some(env_var) = &backend.config.api_key_env {
-                        if let Ok(key) = std::env::var(env_var) {
-                            req = req.bearer_auth(key);
-                        }
+                    if let Some(key) = &backend.config.api_key {
+                        let actual_key = if key.starts_with("$") {
+                            std::env::var(&key[1..]).unwrap_or_else(|_| key.clone())
+                        } else {
+                            key.clone()
+                        };
+                        req = req.bearer_auth(actual_key);
                     }
-                    
+
                     match req.send().await {
                         Ok(resp) if resp.status().is_success() => {
+                            tracing::debug!("Health check passed for {}", backend.config.name);
                             backend.set_healthy(true);
                         }
-                        _ => {
+                        Ok(resp) => {
+                            tracing::warn!(
+                                "Health check failed for {} with status {}: {}",
+                                backend.config.name,
+                                resp.status(),
+                                health_url
+                            );
+                            backend.set_healthy(false);
+                        }
+                        Err(e) => {
+                            tracing::warn!(
+                                "Health check failed for {}: {} - url: {}",
+                                backend.config.name,
+                                e,
+                                health_url
+                            );
                             backend.set_healthy(false);
                         }
                     }

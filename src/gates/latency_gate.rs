@@ -1,6 +1,6 @@
-use async_trait::async_trait;
-use crate::gates::gate::{Gate, GateContext, GateDecision};
 use crate::config::GateConfig;
+use crate::gates::gate::{Gate, GateContext, GateDecision};
+use async_trait::async_trait;
 
 pub struct LatencyGate {
     config: GateConfig,
@@ -19,15 +19,34 @@ impl Gate for LatencyGate {
     }
 
     async fn evaluate(&self, ctx: &GateContext) -> GateDecision {
-        if let Some(max_ms) = self.config.max_ms {
-            if ctx.latency_ms > max_ms {
-                return match self.config.action.as_str() {
-                    "block" => GateDecision::Block { reason: format!("Latency {}ms exceeded threshold {}ms", ctx.latency_ms, max_ms) },
-                    "flag" => GateDecision::Flag { reason: format!("Latency {}ms exceeded threshold {}ms", ctx.latency_ms, max_ms) },
-                    _ => GateDecision::Allow,
-                };
+        let max_ms_str = self.config.properties.get("max_ms");
+        if let Some(max_ms_str) = max_ms_str {
+            if let Ok(max_ms) = max_ms_str.parse::<u64>() {
+                if ctx.latency_ms > max_ms {
+                    let action = self
+                        .config
+                        .properties
+                        .get("action")
+                        .map(|s| s.as_str())
+                        .unwrap_or("flag");
+                    return match action {
+                        "block" => GateDecision::Block {
+                            reason: format!(
+                                "Latency {}ms exceeded threshold {}ms",
+                                ctx.latency_ms, max_ms
+                            ),
+                        },
+                        "flag" => GateDecision::Flag {
+                            reason: format!(
+                                "Latency {}ms exceeded threshold {}ms",
+                                ctx.latency_ms, max_ms
+                            ),
+                        },
+                        _ => GateDecision::Pass,
+                    };
+                }
             }
         }
-        GateDecision::Allow
+        GateDecision::Pass
     }
 }

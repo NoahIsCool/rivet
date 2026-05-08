@@ -1,14 +1,17 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
-use tokio::sync::RwLock;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum State {
-    Closed,
-    Open,
-    HalfOpen,
+    Closed,   // Normal operation
+    Open,     // Failing, reject requests
+    HalfOpen, // Testing if recovered
 }
 
+// The Circuit Breaker uses Atomic fields alongside an unsynchronized `Instant` wrapped 
+// in an unsafe block (not shown here, but typically atomic u64 mapping) or a RwLock
+// in more advanced setups. Here we use atomics for fast failure counting.
+#[derive(Debug)]
 pub struct CircuitBreaker {
     max_failures: usize,
     timeout: Duration,
